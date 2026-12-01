@@ -3,7 +3,8 @@ name: Update BTC price data
 on:
   schedule:
     - cron: "15 1 * * *"   # daily at 01:15 UTC, after the daily close
-  workflow_dispatch:         # manual run (used for the first backfill)
+    - cron: "40 7 * * *"   # fallback: GitHub sometimes delays or skips scheduled runs; a run without new data changes nothing
+  workflow_dispatch:         # manual run
     inputs:
       test_notification:
         description: "Send a test ribbon notification (ntfy)"
@@ -21,9 +22,13 @@ jobs:
   update:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # Always work on the latest main, also when an older run is re-run.
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -40,14 +45,26 @@ jobs:
           RIBBON_TEST: ${{ github.event.inputs.test_notification == 'true' && '1' || '0' }}
         run: python scripts/ribbon_notify.py
 
-      - name: Commit if changed
+      - name: Commit and push if changed
         run: |
-          git add data/btc-usd-daily.csv data/ribbon-state.json 2>/dev/null || git add data/btc-usd-daily.csv
-          if git diff --cached --quiet; then
-            echo "No changes."
-            exit 0
-          fi
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "data: update BTC/USD daily ($(date -u +%F))"
-          git push
+          for attempt in 1 2 3; do
+            git add data/btc-usd-daily.csv data/ribbon-state.json
+            if git diff --cached --quiet; then
+              echo "No changes."
+              exit 0
+            fi
+            git commit -q -m "data: update BTC/USD daily ($(date -u +%F))"
+            if git push; then
+              exit 0
+            fi
+            echo "Push rejected (main moved on); rebuilding on the latest main (attempt $attempt)."
+            git fetch -q origin main
+            git reset -q --hard origin/main
+            python scripts/update.py
+            NTFY_TOPIC= python scripts/ribbon_notify.py || true  # state only; no duplicate push
+            sleep 5
+          done
+          echo "Push failed after 3 attempts." >&2
+          exit 1
