@@ -2,8 +2,9 @@ name: Update BTC price data
 
 on:
   schedule:
-    - cron: "15 1 * * *"   # daily at 01:15 UTC, after the daily close
-    - cron: "40 7 * * *"   # fallback: GitHub sometimes delays or skips scheduled runs; a run without new data changes nothing
+    # Every 3 hours (off the busy :00/:15 minutes). GitHub delays and sometimes drops
+    # scheduled runs under load; a run without new data changes nothing.
+    - cron: "37 */3 * * *"
   workflow_dispatch:         # manual run
     inputs:
       test_notification:
